@@ -16,7 +16,7 @@ export const VENDORS = [
   { id: "aws", name: "Amazon Web Services", country: "US (EU regions available)", transfer: "dpf", category: "hosting", prefixes: ["@aws-sdk/"], packages: ["aws-sdk"] },
   { id: "neon", name: "Neon", country: "US", transfer: "dpf", category: "database", packages: ["@neondatabase/serverless"], urls: [".aws.neon.tech", ".azure.neon.tech"] },
   { id: "planetscale", name: "PlanetScale", country: "US", transfer: "dpf", category: "database", packages: ["@planetscale/database"], urls: [".psdb.cloud"] },
-  { id: "mongodb", name: "MongoDB Atlas", country: "US (EU regions available)", transfer: "check", category: "database", packages: ["mongodb", "mongoose"], urls: [".mongodb.net"] },
+  { id: "mongodb", name: "MongoDB Atlas", country: "US (EU regions available)", transfer: "dpf", category: "database", packages: ["mongodb", "mongoose"], urls: [".mongodb.net"] },
   { id: "hetzner", name: "Hetzner", country: "DE", transfer: "eu", category: "hosting" },
   // Payments
   { id: "stripe", name: "Stripe", country: "IE/US", transfer: "dpf", urls: ["api.stripe.com"], category: "payments", packages: ["stripe", "@stripe/stripe-js", "@stripe/react-stripe-js"], env: ["STRIPE_SECRET_KEY"] },
