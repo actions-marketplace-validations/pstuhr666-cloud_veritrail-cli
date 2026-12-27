@@ -59,10 +59,15 @@ export function parseSql(files) {
     // A pivot or framework table (role_user, password_resets, sessions, jobs) is not its own record of people.
     const FRAMEWORK = /^(password_resets?|password_reset_tokens|sessions|failed_jobs|jobs|job_batches|cache|cache_locks|migrations|personal_access_tokens|oauth_\w+|telescope_\w+)$/;
     const onlyIds = tb.columns.every((c) => /^(id|uuid|\w+_id|created_at|updated_at|deleted_at)$/i.test(String(c).replace(/["`']/g, "")));
-    const personTable = !FRAMEWORK.test(tb.name) && !onlyIds && (isPersonObject(tb.name) || /^(.*_)?(user|customer|patient|member|profile|applicant|employee|lead|contact|booking|candidate)s?$/.test(tb.name));
+    let personTable = !FRAMEWORK.test(tb.name) && !onlyIds && (isPersonObject(tb.name) || /^(.*_)?(user|customer|patient|member|profile|applicant|employee|lead|contact|booking|candidate)s?$/.test(tb.name));
+    // A lead with no name, email or phone of its own is a sales opportunity (title, revenue, status) tied to a company.
+    if (personTable && /^(.*_)?leads?$/.test(tb.name) && !fields.length) personTable = false;
     // A business, place or money record (a hotel, a company account, a transaction): its name, phone, address and
     // coordinates belong to the business, not to a person.
     const BUSINESS = /^(.*_)?(hotels?|companies|company|organi[sz]ations?|accounts?|branches?|stores?|shops?|clinics?|salons?|venues?|rooms?|properties|property|products?|items?|categories|category|transactions?|incomes?|expenses?|invoices?|suppliers?|vendors?|departments?|specialit(y|ies)|services?)$/;
+    // Places of a business (a branch location, an office, a site): their name and address are the business's. Their
+    // coordinates still count, because a "locations" table can just as well hold where riders were picked up.
+    const PLACES = /^(.*_)?(locations?|places?|sites?|offices?|warehouses?|facilit(y|ies)|buildings?)$/;
     if (FRAMEWORK.test(tb.name) || onlyIds) fields.length = 0;
     // Chats with an AI or between people: the text people write is personal data, whatever the column is called.
     const CONVERSATION = /^(.*_)?(messages?|chats?|chat_messages|chat_history|conversations?|threads?|prompts?|completions?|transcripts?|memories|memory)$/i;
@@ -70,11 +75,19 @@ export function parseSql(files) {
       const text = tb.columns.find((c) => /^(content|message|text|body|prompt|response|answer|question|transcript|input|output|messages)$/i.test(String(c).replace(/["`']/g, "")));
       if (text && !fields.some((x) => x.column === text)) fields.push({ column: text, pii: { category: "conversation_text", special: false } });
     }
-    else if (BUSINESS.test(tb.name) && !personTable) fields = fields.filter((x) => !["name", "address", "phone", "location"].includes(x.pii.category));
+    // Its email is the business's too, unless the table also holds a password: then it is a sign-in account of a person.
+    else if (BUSINESS.test(tb.name) && !personTable) {
+      const signIn = fields.some((x) => x.pii.category === "credentials");
+      fields = fields.filter((x) => !["name", "address", "phone", "location", ...(signIn ? [] : ["email"])].includes(x.pii.category));
+    }
+    else if (PLACES.test(tb.name) && !personTable && !fields.some((x) => x.pii.category === "location")) fields = fields.filter((x) => !["name", "address", "phone", "email"].includes(x.pii.category));
     // A bare "name" column only counts when the table is about people or holds other personal fields.
     if (!personTable && fields.every((x) => x.pii.category === "name")) fields = [];
     const financial = /^(.*_)?(transactions?|payments?|posteringer|bank_?lines?|statements?)$/.test(tb.name);
-    if (financial && !fields.length) fields = [{ column: "(transaction lines)", pii: { category: "financial_records", special: false } }];
+    // Transaction lines are a person's finances when they belong to someone (a user, a customer, a bank account);
+    // with no such link they are a business's own bookkeeping (income, expenses).
+    const owned = tb.columns.some((c) => /(user|customer|client|member|employee|patient|owner|profile|person|account|wallet|sender|receiver|recipient|payer|payee|beneficiary)\w*?_?id$/i.test(String(c).replace(/["`']/g, "")));
+    if (financial && !fields.length && (owned || !/^(.*_)?transactions?$/.test(tb.name))) fields = [{ column: "(transaction lines)", pii: { category: "financial_records", special: false } }];
     out.push({ ...tb, openRead: false, rls: rls.has(tb.name), rlsSource: rls.get(tb.name) ?? null, personal: fields.length > 0 || personTable, fields,
       retentionJob: deletes.includes(tb.name + "#cron"), deletedSomewhere: deletes.includes(tb.name) });
   }

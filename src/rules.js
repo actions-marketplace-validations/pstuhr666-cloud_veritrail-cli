@@ -301,7 +301,7 @@ function rules({ files, tables, vendors, existingVendorIds }) {
     // A patient tied to an appointment, a case, a record, a prescription or a message is health data (the visit
     // itself says something about the person's health); a patient tied to a review or a token is not.
     const MEDICAL = /appointment|consult|visit|treatment|case|record|journal|prescri|document|message|note|exam|lab|test_?result|admission|referral|therap/i;
-    const medical = t.fields.some((x) => x.pii.category === "patient_ref") && (MEDICAL.test(t.name) || t.columns.some((c) => MEDICAL.test(String(c)) && !/_id$/.test(String(c))) || /appointment|consult|treatment|prescri/i.test(t.file));
+    const medical = t.fields.some((x) => x.pii.category === "patient_ref") && (MEDICAL.test(t.name) || t.columns.some((c) => MEDICAL.test(String(c)) && !/_id$/.test(String(c))) || /appointment|consult|treatment|prescri/i.test(t.file.split("/").pop()));
     const special = [...t.fields.filter((x) => x.pii.special && x.pii.category !== "national_id"), ...(medical ? t.fields.filter((x) => x.pii.category === "patient_ref").map((x) => ({ ...x, pii: { category: "health (medical record of a patient)", special: true } })) : [])];
     if (special.length) {
       const finding = f("VT-SPECIAL-001", t.file, t.line, `Table ${t.name}: ${[...new Set(special.map((x) => `${x.pii.category.replace(/_/g, " ")} (${x.column})`))].join(", ")}${noRls ? " – and no Row Level Security" : ""}`);
