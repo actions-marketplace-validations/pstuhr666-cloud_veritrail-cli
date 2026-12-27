@@ -3,6 +3,22 @@ import { parseModels } from "./models.js";
 
 // Reads SQL migrations: tables, columns, Row Level Security and retention jobs.
 
+// A migration can be up to 600 KB, and a broken or hostile one must not stop a scan: every search below walks the file a
+// limited number of times, however many brackets or statements never end.
+
+/** Work on table bodies before an unclosed one is cut at the next create table. No real file comes near it. */
+const MAX_BODY_WORK = 5_000_000;
+/** A policy is one short statement; without a ";" the search for its end stops here. */
+const MAX_POLICY = 5_000;
+
+/** The line of a position. Asked with rising positions it reads the text once. */
+const lineCounter = (t) => {
+  let at = 0, line = 1;
+  return (i) => { if (i < at) { at = 0; line = 1; } for (let n = t.indexOf("\n", at); n >= 0 && n < i; n = t.indexOf("\n", at)) { line++; at = n + 1; } return line; };
+};
+/** The text up to the last match of an ending. Behind it nothing that needs that ending can match. */
+const upToLast = (t, ending) => { let end = 0; for (const m of t.matchAll(ending)) end = m.index + m[0].length; return t.slice(0, end); };
+
 const ident = (s) => s.replace(/["`]/g, "").split(".").pop().toLowerCase();
 
 export function parseSql(files) {
@@ -14,29 +30,38 @@ export function parseSql(files) {
   for (const f of files.filter((x) => x.path.endsWith(".sql"))) {
     const t = f.text;
     const re = /create\s+table\s+(?:if\s+not\s+exists\s+)?([\w."]+)\s*\(/gi;
-    let m;
+    let m, work = 0, lineAt = lineCounter(t);
     while ((m = re.exec(t))) {
       const name = ident(m[1]);
       let depth = 1, i = re.lastIndex;
-      while (i < t.length && depth > 0) { if (t[i] === "(") depth++; else if (t[i] === ")") depth--; i++; }
-      const body = t.slice(re.lastIndex, i - 1).replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+      const next = work > MAX_BODY_WORK ? t.slice(i).search(/create\s+table/i) : -1, stop = next < 0 ? t.length : i + next;
+      while (i < stop && depth > 0) { if (t[i] === "(") depth++; else if (t[i] === ")") depth--; i++; }
+      work += i - re.lastIndex;
+      const body = withoutBlockComments(t.slice(re.lastIndex, i - 1).replace(/--[^\n]*/g, ""));
       const columns = splitTop(body).map((c) => c.trim()).filter((c) => c && !/^(primary|unique|constraint|foreign|check|exclude)\b/i.test(c))
         .map((c) => ident(c.split(/\s+/)[0]));
-      const line = t.slice(0, m.index).split("\n").length;
+      const line = lineAt(m.index);
       const schema = (m[1].includes(".") ? m[1].split(".")[0] : "public").replace(/"/g, "").toLowerCase();
       // Rows that belong to an account and go with it (references auth.users / users … on delete cascade).
-      const cascadeUser = /references\s+(?:"?auth"?\.)?"?(users|accounts|profiles)"?\s*(\([^)]*\))?\s*(?:match\s+\w+\s+)?(?:on\s+update\s+\w+(\s+\w+)?\s+)?on\s+delete\s+cascade/i.test(body);
+      const cascadeUser = /references\s+(?:"?auth"?\.)?"?(users|accounts|profiles)"?\s*(\([^)]{0,200}\))?\s*(?:match\s+\w+\s+)?(?:on\s+update\s+\w+(\s+\w+)?\s+)?on\s+delete\s+cascade/i.test(body);
       tables.set(name, { name, schema, columns, file: f.path, line, cascadeUser });
     }
-    for (const r of t.matchAll(/alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?([\w."]+)\s+enable\s+row\s+level\s+security/gi)) if (!rls.has(ident(r[1]))) rls.set(ident(r[1]), `${f.path}:${t.slice(0, r.index).split("\n").length}`);
+    lineAt = lineCounter(t);
+    for (const r of t.matchAll(/alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?([\w."]+)\s+enable\s+row\s+level\s+security/gi)) if (!rls.has(ident(r[1]))) rls.set(ident(r[1]), `${f.path}:${lineAt(r.index)}`);
     for (const d of t.matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]));
-    for (const p of t.matchAll(/create\s+policy\s+[^;]*?\s+on\s+([\w."]+)\s+(?:as\s+\w+\s+)?(?:for\s+(select|all)\s+)?(?:to\s+[\w,\s]+?\s+)?using\s*\(\s*true\s*\)/gi)) openRead.add(ident(p[1]));
-    for (const b of t.matchAll(/insert\s+into\s+storage\.buckets\s*\([^)]*\)\s*values\s*\(\s*'([\w-]+)'\s*,\s*'[\w-]+'\s*,\s*true/gi)) publicBuckets.push({ bucket: b[1], file: f.path, line: t.slice(0, b.index).split("\n").length });
-    for (const c of t.matchAll(/cron\.schedule\s*\(([\s\S]*?)\)\s*;/gi)) for (const d of c[1].matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]) + "#cron");
+    // One statement at a time: when the first "create policy" in it does not match, a later one in it cannot either.
+    if (/create\s+policy/i.test(t)) for (const part of t.split(";")) {
+      const at = part.search(/create\s+policy\s/i);
+      if (at < 0) continue;
+      const s = part.slice(at, at + MAX_POLICY).replace(/\s+/g, " ");
+      for (const p of s.matchAll(/create policy [^;]*? on ([\w."]+) (?:as \w+ )?(?:for (select|all) )?(?:to [\w, ]+? )?using ?\( ?true ?\)/gi)) openRead.add(ident(p[1]));
+    }
+    for (const b of t.matchAll(/insert\s+into\s+storage\.buckets\s*\([^)]{0,2000}\)\s*values\s*\(\s*'([\w-]+)'\s*,\s*'[\w-]+'\s*,\s*true/gi)) publicBuckets.push({ bucket: b[1], file: f.path, line: t.slice(0, b.index).split("\n").length });
+    for (const c of upToLast(t, /\)\s*;/g).matchAll(/cron\.schedule\s*\(([\s\S]*?)\)\s*;/gi)) for (const d of c[1].matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]) + "#cron");
   }
   // Prisma models: model User { email String ... }
   for (const f of files.filter((x) => x.path.endsWith(".prisma"))) {
-    for (const m of f.text.matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) {
+    for (const m of upToLast(f.text, /^\s*\}/gm).matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) {
       const columns = m[2].split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//") && !l.startsWith("@@")).map((l) => l.split(/\s+/)[0]);
       const map = m[2].match(/@@map\(\s*"([\w]+)"/);
       const name = (map ? map[1] : m[1]).toLowerCase();
@@ -45,7 +70,7 @@ export function parseSql(files) {
   }
   // Drizzle tables: pgTable("users", { email: text("email") })
   for (const f of files.filter((x) => /\.(t|j)s$/.test(x.path) && /(pg|mysql|sqlite)Table\(/.test(x.text))) {
-    for (const m of f.text.matchAll(/(?:pg|mysql|sqlite)Table\(\s*["'`](\w+)["'`]\s*,\s*\{([\s\S]*?)\}\s*[,)]/g)) {
+    for (const m of upToLast(f.text, /\}\s*[,)]/g).matchAll(/(?:pg|mysql|sqlite)Table\(\s*["'`](\w+)["'`]\s*,\s*\{([\s\S]*?)\}\s*[,)]/g)) {
       const columns = [...m[2].matchAll(/^\s*(\w+)\s*:/gm)].map((c) => c[1]);
       const name = m[1].toLowerCase();
       if (!tables.has(name)) tables.set(name, { name, schema: "public", columns, file: f.path, line: f.text.slice(0, m.index).split("\n").length, orm: "drizzle" });
@@ -95,6 +120,17 @@ export function parseSql(files) {
   out.openRead = openRead;
   out.publicBuckets = publicBuckets;
   return out;
+}
+
+/** Like replace(/\/\*[\s\S]*?\*\//g, ""), but an opening without an end is looked for once. */
+function withoutBlockComments(s) {
+  let out = "", i = 0;
+  for (let a = s.indexOf("/*"); a >= 0; a = s.indexOf("/*", i)) {
+    const b = s.indexOf("*/", a + 2);
+    if (b < 0) break;
+    out += s.slice(i, a); i = b + 2;
+  }
+  return out + s.slice(i);
 }
 
 function splitTop(body) {

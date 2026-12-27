@@ -71,7 +71,10 @@ const CLI_LIB = /spf13\/cobra|urfave\/cli|alecthomas\/kong|^\s*import\s+(click|t
 /** The first line that says this and is not a comment, or -1. The whole file is asked first: nearly always it says no.
  *  Only for patterns without ^, $ and negative lookaround, which can read a line and a whole file differently. */
 const firstLine = (x, re) => (re.test(x.text) ? x.lines.findIndex((l) => !isComment(l) && re.test(l)) : -1);
-export const isCliOutput = (path, text, call) => STDOUT.test(call) && (CLI_PATH.test(path) || CLI_LIB.test(text));
+export const isCliOutput = (path, text, call) => STDOUT.test(call) && (CLI_PATH.test(path) || usesCliLib(text));
+/** Asked for every log line of a file: the answer for the last file is kept. */
+const usesCliLib = (text) => { if (text !== cliText) { cliText = text; cliLib = CLI_LIB.test(text); } return cliLib; };
+let cliText = "", cliLib = false;
 const f = (rule, file, line, detail) => ({ rule, severity: RULES[rule].severity, title: RULES[rule].title, file, line, detail });
 const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go|java|kt|scala|cs)$/;
 /** "firstName" → "first_name", "EmailAddress" → "email_address", so field names read the same in every language. */
@@ -82,6 +85,14 @@ const best = (v) => v.evidence.find((e) => !/(^|\/)\.env/.test(e.file)) || v.evi
 /** Where the vendor is used in code (an import or a call), else where it is declared. */
 const inCode = (v) => v.evidence.find((e) => CODE.test(e.file) && !/(^|\/)\.env/.test(e.file)) || best(v);
 const where = (v) => (/^[A-Z]{2}$|^EU|^US/.test(v.country) ? `${v.name} (${v.country})` : v.name);
+/** const { body } = req: the names between the first "{" after the last "}" and the "}" before "= req". */
+function takesBody(t) {
+  for (const m of t.matchAll(/\}\s*=\s*(req|request|ctx\.request|event)\b/g)) {
+    const from = m.index ? t.lastIndexOf("}", m.index - 1) + 1 : 0, open = t.indexOf("{", from);
+    if (open >= 0 && open < m.index && /\bbody\b/.test(t.slice(open + 1, m.index))) return true;
+  }
+  return false;
+}
 /**
  * The code without its comments and string text, so words in prompts, docs and messages do not count as data.
  * Values interpolated into template strings (`${user.email}`, f"{user.email}") are kept.
@@ -91,7 +102,9 @@ export function codeOnly(src) {
   const put = (s) => { if (s) { out += s; last = s[s.length - 1]; } };
   const special = /["'`#/]/g; // everything else is copied as it is, in one piece
   const n = src.length;
-  const keepInterp = (body, open) => { const re = open === "`" ? /\$\{([^}]*)\}/g : /\{([^{}]*)\}/g; return " " + [...body.matchAll(re)].map((m) => m[1]).join(" ") + " "; };
+  // Only up to the last "}": behind it nothing can close, and every "${" would search the rest of the file for it.
+  const closed = (body) => body.slice(0, body.lastIndexOf("}") + 1);
+  const keepInterp = (text, open) => { const re = open === "`" ? /\$\{([^}]*)\}/g : /\{([^{}]*)\}/g, body = closed(text); return " " + [...body.matchAll(re)].map((m) => m[1]).join(" ") + " "; };
   while (i < n) {
     special.lastIndex = i; const at = special.exec(src)?.index ?? n;
     if (at > i) { put(src.slice(i, at)); i = at; continue; }
@@ -109,7 +122,7 @@ export function codeOnly(src) {
       const body = src.slice(i + 1, j);
       // Interpolated values count as code: `${x}` (JS), f"{x}" (Python), $"{x}" (C#), "#{x}" (Ruby), "$x"/"${x}" (PHP, Kotlin).
       put(c === "`" ? keepInterp(body, "`") : /[fF$]/.test(last) ? keepInterp(body, "{")
-        : c === '"' ? " " + [...body.matchAll(/#\{([^}]*)\}|\$\{([^}]*)\}|\$(\w+(?:->\w+|\.\w+)*)/g)].map((m) => m[1] ?? m[2] ?? m[3]).join(" ") + " " : " ");
+        : c === '"' ? " " + [...closed(body).matchAll(/#\{([^}]*)\}|\$\{([^}]*)\}|\$(\w+(?:->\w+|\.\w+)*)/g), ...body.slice(closed(body).length).matchAll(/()()\$(\w+(?:->\w+|\.\w+)*)/g)].map((m) => m[3] ?? m[1] ?? m[2]).join(" ") + " " : " ");
       i = j + 1; continue;
     }
     put(c); i++;
@@ -176,7 +189,7 @@ function promptFields(aiFiles) {
 
 export function runRules(input) {
   hints = new Map();
-  try { return rules(input); } finally { hints = null; }
+  try { return rules(input); } finally { hints = null; cliText = ""; cliLib = false; }
 }
 function rules({ files, tables, vendors, existingVendorIds }) {
   const out = [];
@@ -352,8 +365,8 @@ function rules({ files, tables, vendors, existingVendorIds }) {
     const formContext = /req(uest)?\.body|formData|\.json\(\)|email/i.test(x.text);
     // In code that talks to a language model, the user's messages and prompts are what people wrote: personal data.
     const aiFile = AI_CALL.test(x.text);
-    const cliOutput = CLI_PATH.test(x.path) || CLI_LIB.test(x.text);
-    const bodyFromRequest = /\b(const|let|var)\s+body\s*=\s*(await\s+)?(req|request|c\.req|ctx\.request|event)\b(?!\w)|\{[^}]*\bbody\b[^}]*\}\s*=\s*(req|request|ctx\.request|event)\b|\bbody\s*=\s*(await\s+)?readBody\(/.test(x.text);
+    const cliOutput = CLI_PATH.test(x.path) || usesCliLib(x.text);
+    const bodyFromRequest = /\b(const|let|var)\s+body\s*=\s*(await\s+)?(req|request|c\.req|ctx\.request|event)\b(?!\w)|\bbody\s*=\s*(await\s+)?readBody\(/.test(x.text) || takesBody(x.text);
     const hits = [];
     x.lines.forEach((l, i) => {
       if (isComment(l)) return;
