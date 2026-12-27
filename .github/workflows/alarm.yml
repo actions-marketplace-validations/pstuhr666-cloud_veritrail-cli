@@ -1,0 +1,27 @@
+# Checks from outside that veritrail.eu and app.veritrail.eu answer. When they do not, the run fails and GitHub mails
+# the person who last changed the schedule below. Not part of the npm package.
+# It lives here because minutes are free in public repositories. GitHub turns a schedule off after 60 days without
+# activity in the repository.
+name: Is Veritrail up?
+on:
+  schedule:
+    - cron: "7,37 * * * *" # twice an hour, away from the busy full hour
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Fail on purpose, to see that the mail arrives
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: alarm
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node .github/alarm.mjs
+        env:
+          ALARM_TEST: ${{ inputs.test }}
