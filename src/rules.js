@@ -1,4 +1,4 @@
-import { classifyField, isPersonObject } from "./pii.js";
+import { classifyField, isPersonObject, SYSTEM_HEALTH } from "./pii.js";
 import { isClientFile, isDevConfig, isTestFile } from "./files.js";
 
 // The rule set. Each finding: { rule, severity, title, file, line, detail }.
@@ -78,6 +78,8 @@ let cliText = "", cliLib = false;
 const f = (rule, file, line, detail) => ({ rule, severity: RULES[rule].severity, title: RULES[rule].title, file, line, detail });
 const CODE = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|rb|php|go|java|kt|scala|cs)$/;
 /** "firstName" → "first_name", "EmailAddress" → "email_address", so field names read the same in every language. */
+/** Words for a person before ".name": user.name, bookingCustomer.name. file.name, model.name and self.name are things. */
+const PERSON_OWNER = /(^|_)(users?|customers?|clients?|members?|patients?|profiles?|persons?|people|contacts?|employees?|applicants?|candidates?|leads?|guests?|visitors?|recipients?|senders?|attendees?|participants?|students?|teachers?|tutors?|parents?|child|doctors?|drivers?|riders?|tenants?|buyers?|sellers?|authors?|owners?|admins?|staff|worker|coach|player|subscribers?|follower|friend|winner|donor|volunteer|bookings?|reservations?|appointments?|tradesm[ae]n|freelancers?|payslips?|alumn\w+|facult(y|ies)|professors?)(_(data|info|record|details?|obj|object|row|entry|entity|dto))?$/;
 const snakeCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
 /** The clearest evidence for a vendor: code or a package before an env example (which may only be a comment). */
@@ -362,7 +364,7 @@ function rules({ files, tables, vendors, existingVendorIds }) {
   const LOG = /\b(console\.(log|info|warn|error|debug)|[A-Za-z_]*logger\.(info|warn|warning|error|debug|trace|log|fatal|exception|critical)|log\.(info|warn|error|debug|trace|print|printf|println|fatal|fatalf)|print|println|logging\.(info|warning|error|debug)|fmt\.(print|printf|println|fprintf|fprintln)|slog\.(info|warn|error|debug)|System\.(out|err)\.(println|print|printf)|Console\.(WriteLine|Write)|_?logger\.Log(Information|Warning|Error|Debug|Trace|Critical)|Log\.(Information|Warning|Error|Debug|Verbose|Fatal)|Rails\.logger\.(info|warn|error|debug)|error_log|var_dump|print_r|Log::(info|warning|error|debug))\s*\(|^\s*(puts|p|pp)\s+(?=[\w"'])/i;
   for (const x of code) {
     if (isTestFile(x.path)) continue;
-    const formContext = /req(uest)?\.body|formData|\.json\(\)|email/i.test(x.text);
+    const personName = /[{(,]\s*name\s*[,:][^{}()\n]{0,120}\b(e_?mail|phone)|\b(e_?mail|phone)\b[^{}()\n]{0,120}[,{]\s*name\s*[,:}]/i.test(x.text);
     // In code that talks to a language model, the user's messages and prompts are what people wrote: personal data.
     const aiFile = AI_CALL.test(x.text);
     const cliOutput = CLI_PATH.test(x.path) || usesCliLib(x.text);
@@ -371,8 +373,9 @@ function rules({ files, tables, vendors, existingVendorIds }) {
     x.lines.forEach((l, i) => {
       if (isComment(l)) return;
       const m = l.match(LOG);
-      if (!m) return;
+      if (!m || l.length > 1000) return; // a line that long is a bundle, not code someone wrote
       const call = (m[1] ?? m[0]).trim();
+      if (/^print(ln)?$/i.test(call) && l[m.index - 1] === ".") return; // win.print(), response.println(): a method, not the log
       // Go/PHP writers: only stderr is a log; Fprintf into a buffer, a file or an HTTP response is not.
       if (/^fmt\.fprint/i.test(call) && !/os\.Stderr/.test(l)) return;
       if (cliOutput && STDOUT.test(call)) return;
@@ -388,6 +391,9 @@ function rules({ files, tables, vendors, existingVendorIds }) {
       // (session?.user) keeps its own word, so it still counts as the person object.
       raw = raw.replace(/[?!]\.([A-Za-z_$][\w$]*)(?![\w$]|\s*[?!]?\.)/g, (_, w) => (isPersonObject(snakeCase(w)) ? ` ${w}` : `.${w}`)).replace(/[?!]\.(?=[A-Za-z_$])/g, ".");
       raw = withoutMasked(raw);
+      // Yes or no, not who: !!user, Boolean(email), user ? "yes" : "no". And a shortened value: email[0] + "***", email.split("@")[1].
+      raw = raw.replace(/!!\s*[\w$.]+/g, "").replace(/\b(Boolean|bool)\s*\(\s*[\w$.?]+\s*\)/g, "").replace(/\b[\w$.]+\s*\?(?=\s*["'`])/g, "")
+        .replace(/\b[\w$.]+\[0\]\s*\+\s*(["'`])[^"'`]*\*[^"'`]*\1(\s*\+\s*[\w$.]+\.split\([^()]*\)\[\d\])?/g, "").replace(/\b[\w$.]+\.split\(\s*(["'`])@\1\s*\)\[1\]/g, "");
       raw = raw.replace(/\b\w*Id\s*\([^()]*\)/g, "").replace(/\b\w*(server|host|service|remote|bind|listen|proxy|base|api|socket|mac|ip|grpc|channel)_?(address|addr)\w*\b/gi, "");
       // Values interpolated into the message: \`${user.email}\`, f"{user.email}", $"{user.Email}", "#{user.email}".
       const inside = [...raw.matchAll(/[$#]?\{\s*([A-Za-z_][\w.]*)\s*\}/g)].map((x) => x[1]);
@@ -407,7 +413,12 @@ function rules({ files, tables, vendors, existingVendorIds }) {
         if (/^(id|length|count|status|message|code|name)$/.test(last) && parts.length > 1 && last !== "name") continue;
         // x.name where x is clearly not a person (a tool, file, package, error …) is not personal data.
         if (last === "name" && parts.length > 1 && /^(tool|file|pkg|package|project|repo|repository|vendor|rule|bucket|table|column|field|event|err|error|e|cmd|command|step|job|task|key|model|route|page|component|module|plugin|feature|env|branch|tag|app|service|product|plan|org|organisation|organization|team|workspace|channel|queue|metric|span|fn|func|handler|action|resource|schema|type|cls|klass)$/i.test(parts[parts.length - 2])) continue;
-        if (id === "name" && !formContext) continue;
+        if (last === "name" && parts.length > 1 && !PERSON_OWNER.test(snakeCase(parts[parts.length - 2]))) continue;
+        if (id === "name" && !personName) continue; // a bare name counts when the file reads it next to an email or a phone
+        if ((SYSTEM_HEALTH.test(last) && !(parts.length > 1 && PERSON_OWNER.test(snakeCase(parts[parts.length - 2])))) || /_(err|error|exception)$/.test(last)) continue; // healthCheck, addressError
+        // "candidate" is as often a guess in a loop as an applicant; "user" beside host and port signs in to a database.
+        if (parts.length === 1 && /^candidates?$/i.test(id)) continue;
+        if (/^user$/i.test(id) && /\b(host|hostname)\b/i.test(raw) && /\b(port|db|database|dbname)\b/i.test(raw)) continue;
         if (aiFile && /^(messages|user_message|prompt|user_prompt|user_input|conversation|chat_history|history|transcript|question|query)$/.test(last)) { hits.push({ line: i + 1, call, id, what: "conversation text sent to an AI model" }); break; }
         const obj = parts.length === 1 && isPersonObject(snakeCase(id));
         const pii = obj ? null : classifyField(last);
@@ -644,7 +655,7 @@ function rules({ files, tables, vendors, existingVendorIds }) {
   const SENSITIVE_OPEN = new Set(["email", "phone", "address", "national_id", "health", "birth_date", "financial", "location", "ip_address", "religion", "ethnicity", "sexual_orientation", "political_opinion", "trade_union", "biometric", "genetic", "financial_records"]);
   for (const t of tables.filter((t) => t.personal && t.openRead)) {
     const sensitive = t.fields.filter((x) => SENSITIVE_OPEN.has(x.pii.category));
-    const finding = f("VT-RLS-003", t.file, t.line, `Table ${t.name}: select policy using (true)${sensitive.length ? ` – anyone can read ${[...new Set(sensitive.map((x) => x.column))].join(", ")}` : " – public profiles? If intended, record it in privacy.yaml"}`);
+    const finding = f("VT-RLS-003", t.file, t.line, `Table ${t.name}: select policy using (true)${sensitive.length ? ` – ${t.openRead === "signed-in" ? "every signed-in user" : "anyone"} can read ${[...new Set(sensitive.map((x) => x.column))].join(", ")}` : " – public profiles? If intended, record it in privacy.yaml"}`);
     if (!sensitive.length) finding.severity = "warn";
     out.push(finding);
   }

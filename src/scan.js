@@ -7,7 +7,7 @@ import { applySuppressions } from "./suppress.js";
 import { unknownServices } from "./unknown.js";
 import { addTraces, flowList, receives, traceData, word } from "./trace.js";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.1.1";
 const ORDER = { risk: 0, warn: 1, info: 2 };
 
 /** Languages the rules read but personal data is not followed in. */

@@ -8,7 +8,7 @@ const RULES = [
   ["patient_ref", /^patients?(_\w+)?$/i],
   ["ip_address", /^(ip|ip_?address|remote_?addr|user_?agent)$/i],
   ["email", /(^|_)(e_?mail|mail|email_address|contact_email|invoice_email)$/i],
-  ["phone", /(phone|mobile|tlf|telefon|telephone|handy|portable)/i],
+  ["phone", /((?<!micro|head|ear|gramo|mega)phone(?!me|tic|em)|mobile|tlf|telefon|telephone|handy|portable)/i],
   ["name", /^(name|full_?name|first_?name|last_?name|given_?name|family_?name|display_?name|navn|fornavn|efternavn|vorname|nachname|nom|prenom|contact_?name|customer_?name)$/i],
   ["address", /(address|adresse|street|postcode|post_?code|zip|postal|city_and_zip|anschrift)/i],
   ["birth_date", /(birth|dob|fodsel|fødsel|geburt|naissance)/i],
@@ -41,6 +41,9 @@ function classify(name) {
   for (const [category, re, special] of RULES) if (re.test(n)) return { category, special: Boolean(special) };
   return null;
 }
+
+/** Health of a server, not of a person: healthCheck, health_status, diagnostics. patient.healthScore is a person's. */
+export const SYSTEM_HEALTH = /^(\w+_)?health(_?(check|status|score|endpoint|url|update|report|monitor|z)\w*|s)?$|^diagnostics?$/;
 
 export const isPersonObject = (name) => PERSON_OBJECTS.test(String(name).replace(/^(req|request)\./, ""));
 

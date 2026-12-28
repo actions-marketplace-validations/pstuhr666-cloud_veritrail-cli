@@ -25,7 +25,7 @@ export function parseSql(files) {
   const tables = new Map();
   const rls = new Map(); // table → "file:line" of the statement that turns RLS on
   const deletes = [];
-  const openRead = new Set();
+  const openRead = new Map(); // table → "anyone" or "signed-in"
   const publicBuckets = [];
   for (const f of files.filter((x) => x.path.endsWith(".sql"))) {
     const t = f.text;
@@ -54,7 +54,12 @@ export function parseSql(files) {
       const at = part.search(/create\s+policy\s/i);
       if (at < 0) continue;
       const s = part.slice(at, at + MAX_POLICY).replace(/\s+/g, " ");
-      for (const p of s.matchAll(/create policy [^;]*? on ([\w."]+) (?:as \w+ )?(?:for (select|all) )?(?:to [\w, ]+? )?using ?\( ?true ?\)/gi)) openRead.add(ident(p[1]));
+      for (const p of s.matchAll(/create policy [^;]*? on ([\w."]+) (?:as \w+ )?(?:for (select|all) )?(?:to ([\w", ]+?) )?using ?\( ?true ?\)/gi)) {
+        // No "to", or to public or anon: anyone with the public key. Only a server role (service_role, postgres …): not open.
+        const roles = (p[3] || "public").replace(/"/g, "").toLowerCase().split(/\s*,\s*/).map((x) => x.trim());
+        const who = roles.some((x) => x === "public" || x === "anon") ? "anyone" : roles.includes("authenticated") ? "signed-in" : null;
+        if (who && openRead.get(ident(p[1])) !== "anyone") openRead.set(ident(p[1]), who);
+      }
     }
     for (const b of t.matchAll(/insert\s+into\s+storage\.buckets\s*\([^)]{0,2000}\)\s*values\s*\(\s*'([\w-]+)'\s*,\s*'[\w-]+'\s*,\s*true/gi)) publicBuckets.push({ bucket: b[1], file: f.path, line: t.slice(0, b.index).split("\n").length });
     for (const c of upToLast(t, /\)\s*;/g).matchAll(/cron\.schedule\s*\(([\s\S]*?)\)\s*;/gi)) for (const d of c[1].matchAll(/delete\s+from\s+([\w."]+)/gi)) deletes.push(ident(d[1]) + "#cron");
@@ -116,7 +121,7 @@ export function parseSql(files) {
     out.push({ ...tb, openRead: false, rls: rls.has(tb.name), rlsSource: rls.get(tb.name) ?? null, personal: fields.length > 0 || personTable, fields,
       retentionJob: deletes.includes(tb.name + "#cron"), deletedSomewhere: deletes.includes(tb.name) });
   }
-  for (const t of out) t.openRead = openRead.has(t.name);
+  for (const t of out) t.openRead = openRead.get(t.name) ?? false;
   out.openRead = openRead;
   out.publicBuckets = publicBuckets;
   return out;

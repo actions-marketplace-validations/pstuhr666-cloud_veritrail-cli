@@ -163,7 +163,7 @@ function accessControl(a, store) {
   if (a.rls === null) return "unknown – no migrations, see VT-RLS-002";
   if (!a.rls) return "NONE – see VT-RLS-001";
   const where = typeof a.rls === "string" ? ` (${a.rls})` : "";
-  return a.openRead ? q(`row level security${where}, but a policy lets anyone read – see VT-RLS-003`) : q(`row level security${where}`);
+  return a.openRead ? q(`row level security${where}, but a policy lets ${a.openRead === "signed-in" ? "every signed-in user" : "anyone"} read – see VT-RLS-003`) : q(`row level security${where}`);
 }
 
 /** True when two privacy.yaml texts differ only in when they were generated (the header date and scan.date),

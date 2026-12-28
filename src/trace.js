@@ -12,6 +12,7 @@ import { VENDORS } from "./vendors.js";
 
 const RULE = { log: "VT-LOG-001", storage: "VT-STORE-001", url: "VT-URL-001", ai: "VT-AI-001" };
 const FOLLOWED = /\.((m|c)?(j|t)sx?|py|php|cs|rb)$/, GENERATED = /(^|\/)(migrations?|Migrations|db\/migrate|locale|lang|translations|stubs)\/.*\.(py|php|cs|rb)$|\.(Designer|g|generated)\.cs$|_pb2(_grpc)?\.py$/;
+const SHORTENED = /\w\[0\]\s*\+\s*["'`]\*+@?/;
 const MAX_FLOWS = 100, MAX_STEPS = 8;
 const WORDS = { person: "person record", request: "form data", conversation: "what users write" };
 export const word = (c) => WORDS[c] ?? c.replace(/_/g, " ");
@@ -26,11 +27,15 @@ export function traceData(files, { vendors = [], limitMs, info = {} } = {}) {
   if (script.length) try { found.push(...project([...script, ...files.filter((f) => /(^|\/)(ts|js)config[\w.]*\.json$/.test(f.path))], opts)); } catch { info.stopped = true; }
   if (rest.length) try { found.push(...projectLang(rest, opts)); } catch { info.stopped = true; }
   const text = new Map(code.map((f) => [f.path, f.text]));
+  const split = new Map(), linesOf = (f) => split.get(f) ?? split.set(f, (text.get(f) ?? "").split("\n")).get(f);
   const by = new Map();
   for (const x of found) {
     if (x.kind === "database") continue; // the tables are in the data map already
     // Same as the rule: a command-line tool that prints for the person who ran it is not logging.
     if (x.kind === "log" && isCliOutput(x.file, text.get(x.file), x.to)) continue;
+    // The address is shortened in the call itself: { email_redacted: email[0] + "***@" + … }
+    // Lines that long are a bundle, not code someone wrote.
+    if (x.kind === "log") { const at = linesOf(x.file).slice(x.line - 1, x.line + 5); if (at[0]?.length > 1000 || SHORTENED.test(at.join(" "))) continue; }
     const v = x.kind === "log" || x.kind === "storage" ? null : recipient(x.to, vendors);
     const to = v?.id ?? x.to, key = [x.kind, to, x.file, x.key ?? ""].join("|");
     const g = by.get(key) ?? by.set(key, { kind: x.kind, to, name: v?.name ?? (x.kind === "ai" ? "AI model" : x.to === "smtp" ? "Email (SMTP)" : x.to), vendor: v?.id ?? null, file: x.file, lines: [], data: new Set(), from: [], browser: x.browser, ...(x.key ? { key: x.key } : {}) }).get(key);

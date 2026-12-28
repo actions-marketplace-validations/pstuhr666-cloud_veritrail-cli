@@ -2,7 +2,7 @@
 // Supabase/Prisma row) through variables, objects, templates and functions, also in other files, to where it leaves
 // (log, browser storage, AI prompt, another company). The code is parsed, never executed. trace.js turns this into findings.
 import * as ts from "./ts-parser.js";
-import { classifyField, isPersonObject } from "./pii.js";
+import { classifyField, isPersonObject, SYSTEM_HEALTH } from "./pii.js";
 import { VENDORS } from "./vendors.js";
 const K = ts.SyntaxKind;
 
@@ -67,6 +67,7 @@ export function category(name, { base, isPerson = false, near, text }) {
   // The name of an error, checked as one in this file: e instanceof Error, catch (e).
   if (s === "name" && /^\w+$/.test(base ?? "") && new RegExp(`\\b${base}\\s+instanceof\\s+\\w*Error|catch\\s*\\(\\s*${base}\\b`).test(text)) return null;
   if (c.category === "patient_ref") return null;
+  if (SYSTEM_HEALTH.test(s) && !isPerson && !(base && isPersonObject(base))) return null;
   if (/^(phone|email|address|name|location)$/.test(c.category) && (COMPANY.test(snake(base ?? "")) || COMPANY.test(s))) return null;
   // An address or a position is personal only when something says whose it is: a person, a form about one, the browser's own position.
   if (/^(address|location)$/.test(c.category) && !isPerson && !(base && (isPersonObject(base) || /user|customer|patient|member|contact|profile|employee|guest|applicant|tenant|resident|shipping|billing|^coords$|^position$/i.test(base))) && !near(/^(e_?mail|phone|first_?name|last_?name|full_?name|birth\w*|dob|\w+_(email|phone))$/i)) return null;
