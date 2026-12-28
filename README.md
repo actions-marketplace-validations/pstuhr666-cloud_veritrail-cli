@@ -22,6 +22,7 @@ npx veritrail-cli check                # only what you changed since the last co
 npx veritrail-cli check --base main    # only what this branch adds
 npx veritrail-cli explain VT-RLS-001   # why a rule matters and how to fix it
 npx veritrail-cli rules                # all rules
+npx veritrail-cli --version            # the version you run
 ```
 
 ```text
@@ -58,8 +59,8 @@ When Claude is about to finish, the plugin checks the code changed in the sessio
 {
   "version": 1,
   "hooks": {
-    "sessionStart": [{ "command": "npx --yes veritrail-cli@0.12 check --hook cursor", "timeout": 60 }],
-    "stop": [{ "command": "npx --yes veritrail-cli@0.12 check --hook cursor", "timeout": 60 }]
+    "sessionStart": [{ "command": "npx --yes veritrail-cli@1 check --hook cursor", "timeout": 60 }],
+    "stop": [{ "command": "npx --yes veritrail-cli@1 check --hook cursor", "timeout": 60 }]
   }
 }
 ```
@@ -73,7 +74,7 @@ The check runs on your machine and sends nothing. Your AI tool itself still send
 - **Languages** – JavaScript/TypeScript, Python, Go, Ruby, PHP, Java/Kotlin and C#/.NET.
 - **Database** – SQL migrations: tables with personal data, whether Row Level Security is on, policies that let everyone read (`using (true)`), and deletion jobs. Data models are also read from Prisma, Drizzle, Django, SQLAlchemy/SQLModel, Rails, JPA (`@Entity`), Entity Framework (`DbSet`) and GORM.
 - **Personal data** – fields recognised by name in English, Danish, German and French: email, phone, name, address, national ID numbers, health, IP, location, financial data.
-- **Vendors** – about 60 services (Supabase, Stripe, Vercel, OpenAI, Anthropic, Resend, Google Sheets, Google Calendar, Airtable, Sentry and more) found in manifests (`package.json`, `requirements.txt`/`pyproject.toml`, `go.mod`, `Gemfile`, `composer.json`, `pom.xml`/`build.gradle`, `.csproj`), imports, URLs, environment variable names and config files, with country and transfer basis.
+- **Vendors** – about 210 services (Supabase, Stripe, Vercel, OpenAI, Anthropic, Resend, Google Sheets, Google Calendar, Airtable, Sentry and more) found in manifests (`package.json`, `requirements.txt`/`pyproject.toml`, `go.mod`, `Gemfile`, `composer.json`, `pom.xml`/`build.gradle`, `.csproj`), imports, URLs, environment variable names and config files, with country and transfer basis.
 - **Risky patterns** – personal data in logs, in `localStorage`, or in URLs to third parties; secrets exposed to the browser or committed (API keys, private keys, database passwords – values are never shown); hard-coded passwords; passwords stored without hashing; tokens saved to files; calls over unencrypted `http://`; real-looking emails and phone numbers in seed data; national ID numbers in test data; non-EU cloud regions; public storage buckets; missing account deletion, data export and retention rules.
 - **Erasure** – what deleting an account reaches: per vendor that keeps a copy of the person (Stripe, mailing lists, PostHog, Clerk, uploads …), whether the code deletes it there (`erasure:` in privacy.yaml).
 - **EU AI Act** – an info flag when generative AI produces content for users (transparency under Art. 50).
@@ -141,7 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pstuhr666-cloud/veritrail-cli@v0.13.4
+      - uses: pstuhr666-cloud/veritrail-cli@v1.0.0
         with:
           fail-on: risk            # risk, warn or never
           # project: my-app        # optional: upload to Veritrail (see below)
@@ -151,10 +152,10 @@ jobs:
 Ready-made pipelines for other CIs are in [`ci/`](ci/): [GitLab](ci/gitlab-ci.yml), [Bitbucket Pipelines](ci/bitbucket-pipelines.yml), [Azure Pipelines](ci/azure-pipelines.yml), [Jenkins](ci/Jenkinsfile) and the [GitHub workflow](ci/github-actions.yml). Each scans every pipeline and uploads only from the default branch. In any other CI:
 
 ```bash
-npx --yes veritrail-cli@0.12 scan --no-write --fail-on risk --sarif veritrail.sarif
+npx --yes veritrail-cli@1 scan --no-write --fail-on risk --sarif veritrail.sarif
 ```
 
-Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` unknown command or rule, `3` the upload failed.
+Exit codes: `0` nothing at or above `--fail-on`, `1` findings, `2` it could not run (unknown command, option or rule), `3` the upload failed.
 
 ## Upload to Veritrail (any CI, any Git host)
 
@@ -170,6 +171,10 @@ npx veritrail-cli scan --no-write --upload --project my-app
 - The token is read from `VERITRAIL_TOKEN` only, never from a flag, so it stays out of logs and shell history.
 - Upload from your default branch only, so monitoring follows what is released; scan pull requests without `--upload`.
 - The scan runs on your side, so the proof says so: its scanner line reads "Veritrail <version> (CLI)".
+
+## Versions
+
+From 1.0.0 the CLI follows semantic versioning. Commands, options, exit codes, rule IDs and the fields in the JSON output stay as they are within 1.x; a change that breaks them means 2.0. New rules, vendors and fields come in minor versions, so a new minor version can find something the previous one did not. `veritrail-cli@1` gets every 1.x update; to stay on one version, write it in full: `veritrail-cli@1.0.0`.
 
 ## Limits
 

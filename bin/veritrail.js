@@ -13,12 +13,35 @@ import { apiBase, detectCi, detectGit, projectName, upload, uploadBody } from ".
 // The rules have their own version (VERSION, in privacy.yaml and SARIF): the CLI can get new commands with the same rules.
 const CLI_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const args = process.argv.slice(2);
-const cmd = args[0] && !args[0].startsWith("-") ? args.shift() : args.includes("--help") || args.includes("-h") ? "help" : "scan";
+const cmd = args[0] && !args[0].startsWith("-") ? args.shift() : args.includes("--version") || args.includes("-v") ? "version" : "scan";
 const flag = (n) => args.includes(n);
-const opt = (n, d) => { const i = args.indexOf(n); return i > -1 && args[i + 1] ? args[i + 1] : d; };
+// The value after an option. Another option is not a value ("--sarif --json"); a lone "-" is stdout.
+const opt = (n, d) => { const v = args.indexOf(n) > -1 ? args[args.indexOf(n) + 1] : ""; return v && (v === "-" || !v.startsWith("-")) ? v : d; };
+const USAGE = `Usage: npx veritrail-cli scan [dir] [--json] [--sarif <file>|-] [--no-write] [--out <file>] [--show-ignored]
+                                [--fail-on risk|warn|info|never] [--upload --project <name|id>] [--dry-run]
+       npx veritrail-cli check [dir] [--base <commit>] [--json] [--fail-on risk|warn|info|never] [--hook claude|cursor]
+       npx veritrail-cli explain <rule>
+       npx veritrail-cli rules
+       npx veritrail-cli --version`;
 const tty = process.stdout.isTTY && !flag("--json") && opt("--sarif") !== "-" && !(flag("--upload") && flag("--dry-run"));
 const c = (code, s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);
 const SEV = { risk: ["31", "✗ risk"], warn: ["33", "! warn"], info: ["36", "· info"] };
+
+if (cmd === "version") { console.log(CLI_VERSION); process.exit(0); }
+if (cmd === "help" || ((flag("--help") || flag("-h")) && !flag("--hook"))) { console.log(USAGE); process.exit(0); }
+// A misspelled option stops here: ignored, "--fail-on=warn" or "--no-wirte" would pass a build or write a file nobody asked for.
+// Not in an editor hook, which must never stand in the developer's way.
+const OPTIONS = {
+  scan: ["--json", "--sarif", "--no-write", "--out", "--fail-on", "--show-ignored", "--upload", "--project", "--dry-run"],
+  check: ["--base", "--json", "--fail-on", "--hook"],
+}[cmd];
+if (OPTIONS && !flag("--hook")) {
+  const stop = (s) => { console.error(`${s}\n\n${USAGE}`); process.exit(2); };
+  const odd = args.find((a) => a.startsWith("-") && a !== "-" && !OPTIONS.includes(a));
+  if (odd) stop(`Unknown option for ${cmd}: ${odd.split("=")[0]}${OPTIONS.includes(odd.split("=")[0]) ? ". Put a space before the value, not =" : ""}`);
+  for (const n of ["--fail-on", "--out", "--base"]) if (flag(n) && !opt(n)) stop(`${n} needs a value.`);
+  if (flag("--fail-on") && !["risk", "warn", "info", "never"].includes(opt("--fail-on"))) stop("--fail-on is risk, warn, info or never.");
+}
 
 if (cmd === "explain") {
   const r = RULES[args[0]];
@@ -28,7 +51,7 @@ if (cmd === "explain") {
 }
 if (cmd === "rules") { for (const [id, r] of Object.entries(RULES)) console.log(`${id.padEnd(13)} ${r.severity.padEnd(5)} ${r.title}`); process.exit(0); }
 if (cmd === "check") await runCheck();
-if (cmd !== "scan") { console.log("Usage: npx veritrail-cli scan [dir] [--json] [--sarif <file>|-] [--no-write] [--fail-on risk|warn|never] [--show-ignored]\n                                [--upload --project <name|id>] [--dry-run]\n       npx veritrail-cli check [dir] [--base <commit>] [--json] [--fail-on risk|warn|info|never] [--hook claude|cursor]\n       npx veritrail-cli explain <rule>\n       npx veritrail-cli rules"); process.exit(cmd === "help" ? 0 : 2); }
+if (cmd !== "scan") { console.error(`Unknown command: ${cmd}\n\n${USAGE}`); process.exit(2); }
 
 const valued = ["--fail-on", "--out", "--sarif", "--project"].map((n) => opt(n, "")).filter(Boolean);
 const root = path.resolve(args.find((a) => !a.startsWith("-") && !valued.includes(a)) || ".");
