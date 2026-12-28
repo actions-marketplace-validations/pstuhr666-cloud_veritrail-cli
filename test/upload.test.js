@@ -11,8 +11,15 @@ const result = scanFiles([toFile("supabase/migrations/001.sql", "create table pr
 test("upload body: only the result fields Veritrail stores, never file contents", () => {
   const b = uploadBody({ ...result, extra: "x" }, { project: "acme", commit: null, branch: "main", ci: "jenkins" });
   assert.deepEqual(Object.keys(b), ["project", "commit", "branch", "ci", "result"]);
-  assert.deepEqual(Object.keys(b.result).sort(), ["accounts", "activities", "builtWith", "erasure", "files", "findings", "flows", "ignoreProblems", "processing", "suppressed", "system", "uploads", "vendors", "version", "yaml"]);
+  assert.deepEqual(Object.keys(b.result).sort(), ["accounts", "activities", "builtWith", "coverage", "erasure", "files", "findings", "flows", "ignoreProblems", "processing", "suppressed", "system", "unknown", "uploads", "vendors", "version", "yaml"]);
   assert.ok(!JSON.stringify(b).includes("primary key"), "no source code in the body");
+});
+
+test("upload body: what was not read goes along, with names Veritrail accepts and an honest total", () => {
+  const skipped = Array.from({ length: 5100 }, (_, i) => ({ file: `src/${i}\n.ts`, why: "size" }));
+  const c = uploadBody({ ...result, coverage: { ...result.coverage, skipped, ignored: ["x".repeat(499) + "\u{1f600}"], folders: [{ path: "vendor", files: 3 }] } }, { project: "acme" }).result.coverage;
+  assert.equal(c.skipped.length, 5000); assert.equal(c.skippedTotal, 5100); assert.equal(c.skipped[0].file, "src/0?.ts");
+  assert.equal(c.ignored[0], "x".repeat(499), "an emoji is never cut in half"); assert.equal(c.total.folders, 1); assert.deepEqual(c.folders, [{ path: "vendor", files: 3 }]);
 });
 
 test("CI and git are read from each CI's variables", () => {

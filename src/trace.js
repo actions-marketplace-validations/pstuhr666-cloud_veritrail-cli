@@ -18,13 +18,13 @@ export const word = (c) => WORDS[c] ?? c.replace(/_/g, " ");
 const SPECIAL = /^(health|national_id|religion|ethnicity|sexual_orientation|political|union|biometric|genetic)$/;
 
 /** Every place where personal data leaves, with the way it took. Empty when there is no code in a language it can follow. */
-export function traceData(files, { vendors = [], limitMs } = {}) {
+export function traceData(files, { vendors = [], limitMs, info = {} } = {}) {
   const code = files.filter((f) => FOLLOWED.test(f.path) && !GENERATED.test(f.path) && !isTestFile(f.path));
   if (!code.length) return [];
-  const script = code.filter((f) => /\.(m|c)?(j|t)sx?$/.test(f.path)), rest = code.filter((f) => !/\.(m|c)?(j|t)sx?$/.test(f.path)), opts = { ai: vendors.some((v) => v.category === "ai"), limitMs }, found = [];
+  const script = code.filter((f) => /\.(m|c)?(j|t)sx?$/.test(f.path)), rest = code.filter((f) => !/\.(m|c)?(j|t)sx?$/.test(f.path)), opts = { ai: vendors.some((v) => v.category === "ai"), limitMs, info }, found = [];
   // Each on its own: code nested too deep to follow in one language must not hide what is found in another.
-  if (script.length) try { found.push(...project([...script, ...files.filter((f) => /(^|\/)(ts|js)config[\w.]*\.json$/.test(f.path))], opts)); } catch { /* left out */ }
-  if (rest.length) try { found.push(...projectLang(rest, opts)); } catch { /* left out */ }
+  if (script.length) try { found.push(...project([...script, ...files.filter((f) => /(^|\/)(ts|js)config[\w.]*\.json$/.test(f.path))], opts)); } catch { info.stopped = true; }
+  if (rest.length) try { found.push(...projectLang(rest, opts)); } catch { info.stopped = true; }
   const text = new Map(code.map((f) => [f.path, f.text]));
   const by = new Map();
   for (const x of found) {

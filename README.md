@@ -84,7 +84,9 @@ The check runs on your machine and sends nothing. Your AI tool itself still send
 - **34 rules** – run `npx veritrail-cli rules` for the list and `npx veritrail-cli explain <rule>` for any of them.
 - **AI tool fingerprints** – Lovable, Bolt, Cursor, Claude Code and Copilot, written to `built_with`.
 
-Files ignored by git (`.env.local`, build output) are never read. `node_modules`, lock files and large files are skipped.
+Files ignored by git (`.env.local`, build output) are never read, and neither are dependencies, build output and lock files.
+
+**What was not read is said.** Under *Not read* the scan lists source files that were left out and why: larger than 600 KB, not plain text, minified, generated, or impossible to open. It also names other kinds of code and configuration Veritrail does not check, Git submodules and other repositories inside the project, links to folders, folders with dependencies or build output, and files you left out yourself with `veritrail-ignore-file`. The same is in `--json` (`coverage`), in SARIF as notifications, and in what `--upload` sends. `check` names the changed files it could not read or that were left out with `veritrail-ignore-file`, and the hook tells the assistant. File types that are neither code nor configuration (images, XML and the like) are not listed.
 
 ## Ignoring a finding (with a reason)
 
@@ -142,7 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pstuhr666-cloud/veritrail-cli@v1.0.0
+      - uses: pstuhr666-cloud/veritrail-cli@v1.1.0
         with:
           fail-on: risk            # risk, warn or never
           # project: my-app        # optional: upload to Veritrail (see below)
@@ -167,7 +169,7 @@ npx veritrail-cli scan --no-write --upload --project my-app
 ```
 
 - `--project` (or `VERITRAIL_PROJECT`) is the CLI project's name – a new name creates the project – or a project id. Letters, digits and `. _ - /`; other characters become `-`.
-- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads, and the path personal data takes: file, line and the name used at each step, and services Veritrail does not know: address or package name, file and line) and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
+- **What is sent:** the findings (rule, title, file path and line), the data map (vendors with the files they were found in, tables and columns with personal data, uploads, and the path personal data takes: file, line and the name used at each step, and services Veritrail does not know: address or package name, file and line), the names of files that were not read and why, and `privacy.yaml`, plus the commit, branch and CI name. **Not sent:** your code. `--dry-run` prints the exact body instead of sending it.
 - The token is read from `VERITRAIL_TOKEN` only, never from a flag, so it stays out of logs and shell history.
 - Upload from your default branch only, so monitoring follows what is released; scan pull requests without `--upload`.
 - The scan runs on your side, so the proof says so: its scanner line reads "Veritrail <version> (CLI)".
@@ -178,7 +180,7 @@ From 1.0.0 the CLI follows semantic versioning. Commands, options, exit codes, r
 
 ## Limits
 
-- In JavaScript, TypeScript, Python, PHP, C# and Ruby, personal data is followed through variables, functions and files to where it leaves (logs, browser storage, AI models, other companies), and the path is shown. It is not complete: a path that is not found does not mean that no data is sent. In Go, Java and Kotlin, recognition is based on names and patterns.
+- In JavaScript, TypeScript, Python, PHP, C# and Ruby, personal data is followed through variables, functions and files to where it leaves (logs, browser storage, AI models, other companies), and the path is shown. It is not complete: a path that is not found does not mean that no data is sent. In Go, Java, Kotlin, Scala, Vue, Svelte and Astro files, recognition is based on names and patterns; the scan says so when a project has them.
 - Browser storage and forms are checked in JavaScript/TypeScript only. Personal data in logs, tokens written to files and hard-coded passwords are checked in every supported language.
 - The cloud region of some services (e.g. a Supabase cloud project) is chosen in their dashboard and cannot be seen in the code – record it with `# human` in privacy.yaml.
 - Settings made only in a dashboard (e.g. Row Level Security switched on without a migration) are not visible.

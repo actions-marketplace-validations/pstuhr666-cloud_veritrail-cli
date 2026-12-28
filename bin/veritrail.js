@@ -2,7 +2,8 @@
 import "../src/node-version.js"; // first: an old Node.js gets a clear message
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { listFiles, readFiles } from "../src/files.js";
+import { WHY, coverageNotes } from "../src/coverage.js";
+import { readAll } from "../src/files.js";
 import { RULES } from "../src/rules.js";
 import { readHuman, sameButDate } from "../src/privacy-yaml.js";
 import { VERSION, scanFiles } from "../src/scan.js";
@@ -56,10 +57,10 @@ if (cmd !== "scan") { console.error(`Unknown command: ${cmd}\n\n${USAGE}`); proc
 const valued = ["--fail-on", "--out", "--sarif", "--project"].map((n) => opt(n, "")).filter(Boolean);
 const root = path.resolve(args.find((a) => !a.startsWith("-") && !valued.includes(a)) || ".");
 const started = Date.now();
-const files = readFiles(root, listFiles(root));
+const { files, coverage } = readAll(root);
 const yamlFile = opt("--out") ? path.resolve(opt("--out")) : path.join(root, "privacy.yaml");
 const { human, vendorIds, ignores, customVendors } = readHuman(path.join(root, "privacy.yaml"));
-const r = scanFiles(files, { name: path.basename(root), human, vendorIds, ignores, customVendors });
+const r = scanFiles(files, { name: path.basename(root), human, vendorIds, ignores, customVendors, coverage });
 // Unchanged apart from the date: leave the file alone, so a rescan gives no diff.
 const before = existsSync(yamlFile) ? readFileSync(yamlFile, "utf8") : null;
 const unchanged = sameButDate(before, r.yaml);
@@ -104,6 +105,16 @@ else if (flag("--json")) {
     for (const u of r.unknown.slice(0, 10)) console.log(`  ${c("33", "?")} ${u.name}  ${c("2", `${u.evidence[0].file}:${u.evidence[0].line}`)}${u.receives ? `  gets: ${u.receives.join(", ")}` : ""}`);
     if (r.unknown.length > 10) console.log(`    … and ${r.unknown.length - 10} more (--json lists all)`);
   }
+  // What was not read: no finding in a file nobody read says nothing about it.
+  const missed = r.coverage.skipped, notes = coverageNotes(r.coverage);
+  if (missed.length || notes.length) {
+    console.log(`\n${c("1", missed.length ? "Not read" : "What this scan covers")}${missed.length ? "  " : ""}${missed.length ? `${missed.length} file${missed.length === 1 ? "" : "s"}. A finding in ${missed.length === 1 ? "it" : "them"} would not be seen` : ""}`);
+    for (const x of missed.slice(0, 10)) console.log(`  ${c("33", "!")} ${x.file}  ${c("2", WHY[x.why] ?? x.why)}`);
+    if (missed.length > 10) console.log(`    … and ${missed.length - 10} more (--json lists all)`);
+    for (const x of notes) console.log(`  ${c("2", "·")} ${x}`);
+    console.log("");
+  }
+  if (!r.files) console.log(`${c("33", "!")} There is no code here Veritrail can read. No findings does not mean that all is well.`);
   console.log(`${c("1", "Findings")}  ${c("31", r.counts.risk + " risk")} · ${c("33", r.counts.warn + " warn")} · ${c("36", r.counts.info + " info")}`);
   console.log(flag("--no-write") ? "" : `${c("32", "✓")} ${unchanged ? "privacy.yaml unchanged" : "wrote " + path.relative(process.cwd(), yamlFile)}`);
   console.log(c("2", `Run "npx veritrail-cli explain <rule>" for why and how to fix. ${((Date.now() - started) / 1000).toFixed(1)}s`));
@@ -160,7 +171,7 @@ async function runCheck() {
   if (!base && flag("--base")) { console.error(`No such commit or branch: ${ref}`); process.exit(2); }
   const res = check(root, base);
   const hit = res.findings.some((x) => ({ risk: ["risk"], warn: ["risk", "warn"], info: ["risk", "warn", "info"], never: [] })[failOn].includes(x.severity));
-  if (flag("--json")) console.log(JSON.stringify({ base, changed: res.changed, findings: res.findings }, null, 2));
+  if (flag("--json")) console.log(JSON.stringify({ base, changed: res.changed, findings: res.findings, unread: res.unread, notChecked: res.languages, leftOut: res.lost.filter((x) => x.why === "ignored").map((x) => x.file) }, null, 2));
   else {
     const since = flag("--base") ? ref : base ? "the last commit" : "the start (no commits yet)";
     console.log(`${c("32", "◆")} Veritrail · checking what changed since ${since} (${res.changed} file${res.changed === 1 ? "" : "s"})\n`);
@@ -169,6 +180,9 @@ async function runCheck() {
       console.log(`${c(col, label.padEnd(6))}  ${c("1", x.rule.padEnd(12))} ${x.title}`);
       console.log(`        ${c("2", x.file ? `${x.file}${x.line ? ":" + (x.lines ?? [x.line]).join(",") : ""}` : "")}${x.file ? "  " : ""}${x.detail}\n        Fix: ${RULES[x.rule].fix}`);
     }
+    for (const x of res.unread) console.log(`${c("33", "!")} not read: ${x.file}  ${c("2", WHY[x.why] ?? x.why)}`);
+    for (const x of res.languages) console.log(`${c("33", "!")} not checked: ${x.name} (${x.files} file${x.files === 1 ? "" : "s"})`);
+    for (const x of res.lost) if (x.why === "ignored") console.log(`${c("33", "!")} no longer checked: ${x.file}  ${c("2", "veritrail-ignore-file was added")}`);
     console.log(res.findings.length ? `\n${res.findings.length} new finding${res.findings.length === 1 ? "" : "s"}. Older ones: npx veritrail-cli scan` : `${c("32", "✓")} No new findings`);
     console.log(c("2", `${((Date.now() - started) / 1000).toFixed(1)}s`));
   }

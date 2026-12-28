@@ -166,3 +166,13 @@ test("secret values are never repeated", (t) => {
   assert.match(r.reason, /VT-SEC-001/);
   assert.ok(!r.reason.includes(secret));
 });
+
+test("a change that hides a checked file is said, in check and to the assistant, once", (t) => {
+  const dir = repo(t, { "src/log.js": "export const f = (user) => console.log(user.email);\n", "src/big.js": "export const a = 1;\n" });
+  put(dir, "src/log.js", "// veritrail-ignore-file\nexport const f = (user) => console.log(user.email);\n"); put(dir, "src/big.js", "let a = 1;\n".repeat(60_000)); put(dir, "App.swift", "import UIKit");
+  const out = cli(dir).stdout;
+  for (const x of ["no longer checked: src/log.js", "not read: src/big.js", "not checked: Swift (1 file)"]) assert.ok(out.includes(x), x);
+  const said = hook(dir, "claude", { hook_event_name: "Stop", session_id: "s1" });
+  assert.match(JSON.stringify(said), /can no longer check src\/big\.js \(larger than 600 KB\), src\/log\.js \(veritrail-ignore-file was added\)/);
+  assert.ok(!hook(dir, "claude", { hook_event_name: "Stop", session_id: "s1" })?.reason);
+});

@@ -1,20 +1,36 @@
 import { parseSql } from "./sql.js";
 import { detectVendors } from "./vendors.js";
 import { erasureMap, runRules } from "./rules.js";
-import { isDevConfig } from "./files.js";
+import { isDevConfig, isTestFile } from "./files.js";
 import { buildYaml, parseHuman } from "./privacy-yaml.js";
 import { applySuppressions } from "./suppress.js";
 import { unknownServices } from "./unknown.js";
 import { addTraces, flowList, receives, traceData, word } from "./trace.js";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const ORDER = { risk: 0, warn: 1, info: 2 };
+
+/** Languages the rules read but personal data is not followed in. */
+const NOT_FOLLOWED = { go: "Go", java: "Java", kt: "Kotlin", scala: "Scala", vue: "Vue", svelte: "Svelte", astro: "Astro" };
+/** What the reader left out (see reader in files.js), and where the data was not followed through the code. */
+function covered(files, read, followed) {
+  const n = new Map();
+  for (const f of files) { const l = NOT_FOLLOWED[f.path.slice(f.path.lastIndexOf(".") + 1)]; if (l && !isTestFile(f.path)) n.set(l, (n.get(l) ?? 0) + 1); }
+  return {
+    skipped: [], ignored: [], cut: [], folders: [], languages: [], ...read,
+    // Minified files last: when a list is cut, it is never the file a person wrote that disappears.
+    ...(read ? { skipped: [...read.skipped].sort((a, b) => (a.why === "minified") - (b.why === "minified")) } : {}),
+    notFollowed: [...n].map(([name, files]) => ({ name, files })).sort((a, b) => b.files - a.files || (a.name < b.name ? -1 : 1)),
+    ...(followed.unparsed?.length ? { unparsed: followed.unparsed } : {}),
+    ...(followed.stopped ? { stopped: true } : {}),
+  };
+}
 
 /**
  * Scans files that are already read ([{ path, text, lines }]) and returns findings, the data map and privacy.yaml.
  * Pure: no disk or network, so the CLI and the app share it.
  */
-export function scanFiles(files, { name = "system", human, vendorIds, ignores, customVendors } = {}) {
+export function scanFiles(files, { name = "system", human, vendorIds, ignores, customVendors, coverage } = {}) {
   // Without values from the caller, use the privacy.yaml in the scanned files (e.g. a repository fetched from GitHub).
   if (human === undefined) {
     const own = files.find((f) => f.path === "privacy.yaml");
@@ -50,7 +66,7 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
     if (m && !uploads.some((u) => u.bucket === m[1])) uploads.push({ bucket: m[1], source: `${x.path}:${i + 1}`, removed: files.some((y) => /storage[\s\S]{0,80}\.remove\(/.test(y.text)) });
   });
   // The way the data takes through the code, also across files.
-  const traces = traceData(files, { vendors });
+  const followed = {}, traces = traceData(files, { vendors, info: followed });
   for (const v of vendors) { const r = receives(v.id, traces); if (r) v.receives = r; }
   // Decisions recorded in the code or privacy.yaml (with a reason) take a finding out of the open list.
   const { kept: findings, suppressed, problems: ignoreProblems } = applySuppressions(addTraces(runRules({ files, tables, vendors: vendors.filter((v) => v.evidence.length), existingVendorIds: vendorIds }), traces), files, ignores);
@@ -83,6 +99,7 @@ export function scanFiles(files, { name = "system", human, vendorIds, ignores, c
     flows: flowList(traces),
     uploads, accounts: accountsFile ? accountsFile.path : null,
     unknown,
+    coverage: covered(files, coverage, followed),
     // Where an account deletion reaches: per vendor that keeps a copy of the person, whether the code deletes it there.
     erasure: { deletePath: erasure.deletePath, vendors: erasure.map(({ vendor, name, keeps, reached, evidence }) => ({ vendor, name, keeps, reached, evidence })) },
   };

@@ -56,21 +56,21 @@ const hostOf = (u) => u?.match(/^https?:\/\/([\w.-]+\.\w+)(?=[/:?#]|$)/)?.[1];
 const own = (h) => /^(localhost|127\.|0\.0\.0\.0|example\.|www\.example)|\.(local|test|example|internal)$|example\.(com|org|net)$/.test(h);
 
 /** All files together. Same answer as project() in flow.js. */
-export function projectLang(files, { ai = false, limitMs = 10_000 } = {}) {
+export function projectLang(files, { ai = false, limitMs = 10_000, info = {} } = {}) {
   const until = Date.now() + limitMs;
   const world = { ai, mods: new Map(), classes: new Map(), methods: new Map(), fns: new Map(), queue: new Set(), unit: null, out: null, ctxs: [], tails: new Map() };
   for (const f of files) {
-    if (Date.now() > until) break;
+    if (Date.now() > until) { info.stopped = true; break; }
     const lang = langOf(f.path); if (!lang) continue;
-    try { const tree = parse(f.path, f.text); if (tree) world.mods.set(f.path, new Mod(world, f, lang, tree)); } catch { /* a file that cannot be read is left out */ }
+    try { const tree = parse(f.path, f.text); if (tree) world.mods.set(f.path, new Mod(world, f, lang, tree)); else (info.unparsed ??= []).push(f.path); } catch { (info.unparsed ??= []).push(f.path); }
   }
   for (const m of world.mods.values()) m.link();
   for (const m of world.mods.values()) for (const u of m.units) world.queue.add(u);
   // Until nothing new is learnt: whoever read a value that has since grown is looked at again.
   let n = 0;
-  while (world.queue.size) { const [u] = world.queue; world.queue.delete(u); if (u.runs++ > 14) continue; u.run(); if ((++n & 31) === 0 && Date.now() > until) break; }
+  while (world.queue.size) { const [u] = world.queue; world.queue.delete(u); if (u.runs++ > 14) continue; u.run(); if ((++n & 31) === 0 && Date.now() > until) { info.stopped = true; break; } }
   world.out = [];
-  for (const m of world.mods.values()) for (const u of m.units) { u.run(); if (Date.now() > until + 3000) break; }
+  for (const m of world.mods.values()) for (const u of m.units) { u.run(); if (Date.now() > until + 3000) { info.stopped = true; break; } }
   projectLang.runs = n; return world.out;
 }
 

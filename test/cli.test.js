@@ -60,3 +60,19 @@ test("every documented option still works, and scan is the default command", (t)
 test("an editor hook with an option it does not know stays silent", (t) => {
   assert.equal(folder(t).run("check", "--hook", "claude", "--new-thing").code, 0);
 });
+
+test("scan and check say which files were not read, in text and JSON", (t) => {
+  const { dir, run } = folder(t);
+  writeFileSync(path.join(dir, "big.js"), "let a = 1;\n".repeat(60_000));
+  writeFileSync(path.join(dir, "App.swift"), "import UIKit");
+  const r = run("scan", "--no-write");
+  assert.match(r.out, /Not read {2}1 file\. A finding in it would not be seen\n {2}! big\.js {2}larger than 600 KB\n {2}· Swift \(1 file\)/);
+  assert.deepEqual(JSON.parse(run("scan", "--no-write", "--json").out).coverage.skipped, [{ file: "big.js", why: "size" }]);
+  spawnSync("git", ["init", "-q"], { cwd: dir });
+  assert.match(run("check").out, /! not read: big\.js/);
+  assert.deepEqual(JSON.parse(run("check", "--json").out).unread, [{ file: "big.js", why: "size" }]);
+  rmSync(path.join(dir, "big.js")); rmSync(path.join(dir, "App.swift"));
+  assert.doesNotMatch(run("scan", "--no-write").out, /Not read|no code here/);
+  rmSync(path.join(dir, "app.js"));
+  assert.match(run("scan", "--no-write").out, /no code here Veritrail can read/);
+});

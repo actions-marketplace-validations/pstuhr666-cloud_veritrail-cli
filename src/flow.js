@@ -77,17 +77,18 @@ export function category(name, { base, isPerson = false, near, text }) {
 export const flows = (path, text, opts) => project([{ path, text }], opts);
 
 /** All files together (step B): what a file exports is known where it is imported. */
-export function project(files, { ai = false, limitMs = 10_000 } = {}) {
+export function project(files, { ai = false, limitMs = 10_000, info = {} } = {}) {
   const until = Date.now() + limitMs;
   const world = { changed: true, version: 0, stack: [], owner: new Map(), mods: new Map(), ai, aliases: aliases(files) };
   const code = files.filter((f) => /\.(m|c)?(j|t)sx?$/.test(f.path) && !/\.d\.ts$/.test(f.path));
-  for (const f of code) if (Date.now() < until) try { world.mods.set(f.path, analyse(f.path, f.text, world)); } catch { /* a file the parser cannot read is left out */ }
+  for (const f of code) if (Date.now() < until) { try { world.mods.set(f.path, analyse(f.path, f.text, world)); } catch { (info.unparsed ??= []).push(f.path); } } else info.stopped = true;
   world.resolve = (from, spec) => { const k = `${from}|${spec}`; world.seen ??= new Map(); if (!world.seen.has(k)) world.seen.set(k, find(world, from, spec)); return world.seen.get(k); };
   // Repeat until nothing new is learnt: a function can be called above, below or in another file than where it is written.
   let pass = 0;
   for (; world.changed && pass < 12 && Date.now() < until; pass++) { world.changed = false; for (const m of world.mods.values()) m.reset();
     // A file is read again only when it, or a file it builds on, has learnt something since it was last read.
     for (const m of world.mods.values()) { const at = world.version; if (m.seen !== undefined && newest(m) <= m.seen) continue; world.stack = [m]; m.pass(); m.seen = at; } }
+  if (world.changed && Date.now() >= until) info.stopped = true;
   world.stack = [];
   for (const m of world.mods.values()) m.reset();
   const out = [...world.mods.values()].flatMap((m) => m.sinks()); project.passes = pass; return out;
